@@ -1,0 +1,176 @@
+name: LTS stable merge
+run-name: LTS stable merge ${{ inputs.tag }}
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable tag to merge, for example v7.4.3. Default is the newest of the series
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lts
+
+env:
+  LINUX_REPO: multikernel/linux
+  LTS_BRANCH: ${{ vars.LTS_BRANCH }}
+  STABLE_URL: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  check:
+    if: ${{ vars.LTS_BRANCH != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      tag: ${{ steps.pending.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find a stable tag to merge
+        id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.tag }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            tag=$REQUESTED
+          else
+            tag=$(scripts/lts-pending.sh "$LTS_BRANCH")
+            # A failed merge stays parked until its issue is closed, so the
+            # schedule does not rebuild the same failure every day.
+            if [ -n "$tag" ] && gh issue list --state open --json title --jq '.[].title' |
+                grep -qxF "Merge of $tag into $LTS_BRANCH failed"; then
+              echo "::notice::$tag is waiting on its open issue"
+              tag=
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  merge:
+    needs: check
+    if: ${{ needs.check.outputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the branch and the stable tag
+        run: |
+          git clone --bare --filter=blob:none --no-tags --single-branch \
+            --branch "$LTS_BRANCH" "https://github.com/$LINUX_REPO.git" linux.git
+          git -C linux.git fetch --no-tags "$STABLE_URL" "refs/tags/$TAG:refs/tags/$TAG"
+
+      - name: Merge
+        id: merge
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          sha=$(scripts/lts-merge.sh linux.git "$LTS_BRANCH" "$TAG")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Push the candidate
+        env:
+          LINUX_TOKEN: ${{ secrets.LINUX_RELEASE_TOKEN }}
+          SHA: ${{ steps.merge.outputs.sha }}
+        run: |
+          git -C linux.git push --force \
+            "https://x-access-token:$LINUX_TOKEN@github.com/$LINUX_REPO.git" \
+            "$SHA:refs/heads/$LTS_BRANCH-next"
+
+  build:
+    name: ${{ matrix.arch }}
+    needs: merge
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            qemu: qemu-system-x86
+            image: arch/x86/boot/bzImage
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            qemu: qemu-system-arm
+            image: arch/arm64/boot/Image
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    env:
+      SHA: ${{ needs.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo scripts/install-deps.sh
+          sudo apt-get install -y -q --no-install-recommends ${{ matrix.qemu }} busybox-static
+
+      - name: Fetch the merged source
+        run: |
+          git init -q work/linux
+          git -C work/linux fetch -q --depth 1 "https://github.com/$LINUX_REPO.git" "$SHA"
+          git -C work/linux checkout -q FETCH_HEAD
+
+      - name: Configure
+        run: scripts/make-config.sh ${{ matrix.arch }} work/linux
+
+      - name: Build
+        run: make -C work/linux -j"$(nproc)" LOCALVERSION=
+
+      - name: Boot test
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          scripts/boot-test.sh ${{ matrix.arch }} work/linux/${{ matrix.image }}
+
+  promote:
+    needs: [merge, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fast-forward the LTS branch
+        env:
+          GH_TOKEN: ${{ secrets.LINUX_RELEASE_TOKEN }}
+          SHA: ${{ needs.merge.outputs.sha }}
+        run: |
+          gh api -X PATCH "repos/$LINUX_REPO/git/refs/heads/$LTS_BRANCH" \
+            -f sha="$SHA" -F force=false
+
+  report:
+    needs: [check, merge, build, promote]
+    if: ${{ failure() && needs.check.outputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Merge of ${{ needs.check.outputs.tag }} into ${{ vars.LTS_BRANCH }} failed
+        run: |
+          body="Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          The scheduled run skips this tag while this issue is open."
+          number=$(gh issue list --state open --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

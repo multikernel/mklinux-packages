@@ -29,6 +29,37 @@ gh secret set LINUX_RELEASE_TOKEN --repo multikernel/mklinux-packages
 
 The repo has to be public for the hosted runners to be free.
 
+## Keeping the LTS branch on stable
+
+`lts.yml` runs daily. When the stable series of the LTS branch has a
+release the branch does not carry, it:
+
+1. merges the stable tag (`scripts/lts-merge.sh`) and pushes the result to
+   `<branch>-next` in `multikernel/linux`;
+2. builds that commit for x86_64 and arm64 with the release configs and
+   boots each kernel under QEMU (`scripts/boot-test.sh`);
+3. fast-forwards the LTS branch to it when both pass.
+
+A conflict or a failed build opens an issue here, and the schedule leaves
+that tag alone until the issue is closed. It never tags a release; that
+stays a manual step.
+
+Setup, on top of `LINUX_RELEASE_TOKEN`:
+
+```
+gh variable set LTS_BRANCH --repo multikernel/mklinux-packages --body linux-7.4.y-mk
+```
+
+The branch has to exist in `multikernel/linux` and be named
+`linux-X.Y.y-mk`; the series is read from the name. Without the variable
+the workflow does nothing. To merge a given tag, or to retry at once:
+
+```
+gh workflow run lts.yml --repo multikernel/mklinux-packages [-f tag=v7.4.3]
+```
+
+GitHub turns the schedule off after 60 days without a commit in this repo.
+
 ## Configs
 
 - `configs/x86_64.config`, `configs/arm64.config`: the generic kernel
