@@ -58,6 +58,13 @@ the workflow does nothing. To merge a given tag, or to retry at once:
 gh workflow run lts.yml --repo multikernel/mklinux-packages [-f tag=v7.4.3]
 ```
 
+After a conflict, do the merge by hand, push it to `<branch>-next` and
+send that commit through the same build, boot test and fast-forward:
+
+```
+gh workflow run lts.yml --repo multikernel/mklinux-packages -f sha=<commit>
+```
+
 GitHub turns the schedule off after 60 days without a commit in this repo.
 
 ## Configs
