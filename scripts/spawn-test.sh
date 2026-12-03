@@ -21,7 +21,7 @@ work=$(mktemp -d)
 trap 'sudo rm -rf "$work"' EXIT
 
 # The spawn's initramfs: say hello on the console and stay up.
-mkdir -p "$work/spawn/bin"
+mkdir -p "$work/spawn/bin" "$work/spawn/proc" "$work/spawn/dev"
 cp "$(command -v busybox)" "$work/spawn/bin/busybox"
 cat > "$work/spawn/init" <<'EOF'
 #!/bin/busybox sh
