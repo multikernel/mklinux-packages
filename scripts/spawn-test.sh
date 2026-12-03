@@ -36,7 +36,7 @@ chmod +x "$work/spawn/init"
 # The host's root filesystem: Alpine with kerf.
 cid=$(docker create alpine:3.22 sh -c "
 	set -e
-	apk add --no-cache python3 py3-pip py3-libfdt py3-click py3-yaml py3-pyudev \
+	apk add --no-cache python3 py3-pip py3-libfdt py3-click py3-yaml eudev-libs \
 		py3-cryptography py3-zstandard py3-lz4 dtc kmod git build-base linux-headers
 	pip install --break-system-packages 'git+https://github.com/multikernel/kerf@$kerf'
 	apk del git build-base linux-headers
