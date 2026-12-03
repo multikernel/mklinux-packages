@@ -59,6 +59,7 @@ poweroff() { busybox poweroff -f; }
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs dev /dev
+exec > /dev/console 2>&1
 mount -t tmpfs tmp /tmp
 mount -t multikernel none /sys/fs/multikernel
 
@@ -71,7 +72,15 @@ run kerf init --cpus="\$ids" --memory=1GB --devices=none
 run kerf create test --cpus="\$ids" --memory=768MB
 run kerf load test --kernel=/boot/kernel --initrd=/boot/spawn.cpio --cmdline="console=mktty0 rdinit=/init"
 id=\$(cat /sys/fs/multikernel/instances/test/id)
-cat /dev/mktty\$id > /tmp/spawn.log &
+python3 -c '
+import os, sys
+tty = os.open("/dev/mktty", os.O_RDWR)
+os.write(tty, (sys.argv[1] + "\n").encode())
+with open("/tmp/spawn.log", "ab", buffering=0) as log:
+    while True:
+        log.write(os.read(tty, 4096).replace(b"\r", b""))
+' \$id &
+: > /tmp/spawn.log
 run kerf start test
 
 n=0
