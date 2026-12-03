@@ -1,0 +1,110 @@
+name: Check build
+run-name: Check ${{ inputs.ref || 'linux-6.8.y-mk' }} (${{ inputs.config || 'small' }})
+
+# A quick compile of a kernel branch that reports every error at once.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit in multikernel/linux
+        default: linux-6.8.y-mk
+      config:
+        description: small is a defconfig with mklinux on top, release is the package config
+        type: choice
+        options: [small, release]
+        default: small
+      targets:
+        description: make targets, for example kernel/multikernel/ (default is everything)
+        default: ''
+      boot:
+        description: Boot the result under QEMU
+        type: boolean
+        default: true
+  push:
+    branches: [linux-6.8]
+    paths: [kernel-ref]
+
+permissions:
+  contents: read
+
+env:
+  REF: ${{ inputs.ref || 'linux-6.8.y-mk' }}
+  CONFIG: ${{ inputs.config || 'small' }}
+  TARGETS: ${{ inputs.targets }}
+  LINUX_REPO: multikernel/linux
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo scripts/install-deps.sh
+          sudo apt-get install -y -q --no-install-recommends ccache qemu-system-x86 busybox-static
+
+      - name: Fetch the kernel source
+        run: |
+          git init -q work/linux
+          git -C work/linux fetch -q --depth 1 "https://github.com/$LINUX_REPO.git" "$REF"
+          git -C work/linux checkout -q FETCH_HEAD
+          git -C work/linux log -1 --format='%H %s'
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CONFIG }}-${{ github.run_id }}
+          restore-keys: ccache-${{ env.CONFIG }}-
+
+      - name: Configure
+        run: |
+          if [ "$CONFIG" = small ]; then
+            make -C work/linux defconfig >/dev/null
+            mv work/linux/.config "$RUNNER_TEMP/base.config"
+            BASE_CONFIG=$RUNNER_TEMP/base.config EXTRA_FRAGMENTS=configs/check.config \
+              scripts/make-config.sh x86_64 work/linux
+          else
+            scripts/make-config.sh x86_64 work/linux
+          fi
+          grep -c '=[ym]$' work/linux/.config
+
+      - name: Build
+        run: |
+          ccache -M 5G >/dev/null
+          cd work/linux
+          # shellcheck disable=SC2086
+          make -k -j"$(nproc)" CC="ccache gcc" LOCALVERSION= \
+            KBUILD_BUILD_TIMESTAMP=0 KBUILD_BUILD_USER=mklinux KBUILD_BUILD_HOST=check \
+            $TARGETS > ../build.log 2>&1 || touch ../failed
+          ccache -s | head -5
+
+      - name: Report
+        if: always()
+        run: |
+          cd work
+          {
+            echo '```'
+            grep -E 'error:|Error [0-9]|undefined reference|ERROR:|No rule to make|\*\*\*' build.log | sort | uniq -c | sort -rn | head -150
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E -B2 -A12 'error:|undefined reference|ERROR:|\*\*\*' build.log | head -3000 > errors.log || true
+          grep -E -A8 'warning:' build.log | head -2000 > warnings.log || true
+          wc -l build.log errors.log warnings.log
+          [ ! -e failed ]
+
+      - name: Boot test
+        if: ${{ inputs.boot != false && inputs.targets == '' }}
+        run: scripts/boot-test.sh x86_64 work/linux/arch/x86/boot/bzImage
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: |
+            work/build.log
+            work/errors.log
+            work/warnings.log
+            work/linux/.config
+          include-hidden-files: true
