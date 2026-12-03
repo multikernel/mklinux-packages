@@ -13,7 +13,7 @@ kerf=${KERF_REF:-main}
 
 case $arch in
 x86_64)	qemu=(qemu-system-x86_64 -cpu max); console=ttyS0 ;;
-arm64)	qemu=(qemu-system-aarch64 -machine virt,gic-version=3,its=on -cpu max); console=ttyAMA0 ;;
+arm64)	qemu=(qemu-system-aarch64 -machine virt,gic-version=3 -cpu neoverse-n1); console="ttyAMA0 nokaslr" ;;
 *)	echo "unknown arch: $arch" >&2; exit 1 ;;
 esac
 
