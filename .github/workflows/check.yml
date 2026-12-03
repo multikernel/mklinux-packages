@@ -110,7 +110,7 @@ jobs:
           [ ! -e failed ]
 
       - name: Boot test
-        if: ${{ inputs.boot != false && inputs.targets == '' }}
+        if: ${{ inputs.boot != false && !inputs.targets }}
         run: scripts/boot-test.sh ${{ matrix.arch }} work/linux/${{ matrix.image }}
 
       - uses: actions/upload-artifact@v4
