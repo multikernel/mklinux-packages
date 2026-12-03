@@ -67,11 +67,39 @@ gh workflow run lts.yml --repo multikernel/mklinux-packages -f sha=<commit>
 
 GitHub turns the schedule off after 60 days without a commit in this repo.
 
+## Checking a kernel branch
+
+`check.yml` compiles a branch of `multikernel/linux` for x86_64 and arm64
+with a defconfig plus the mklinux options, reports every compile error at
+once, boots the result under QEMU and has it spawn a second instance of
+itself with kerf (`scripts/spawn-test.sh`):
+
+```
+gh workflow run check.yml --repo multikernel/mklinux-packages -f ref=linux-6.8.y-mk
+```
+
+`-f config=release` uses the package config instead, and `-f targets=`
+limits the build, for example to `kernel/multikernel/`.
+
+## The 6.8 backport
+
+`linux-6.8.y-mk` in `multikernel/linux` is mklinux on v6.8.12. It builds
+with the same workflows; the tag input of `build.yml` also takes a branch:
+
+```
+gh workflow run build.yml --repo multikernel/mklinux-packages -f tag=linux-6.8.y-mk -f publish=false
+```
+
 ## Configs
 
 - `configs/x86_64.config`, `configs/arm64.config`: the generic kernel
   configs of Ubuntu 26.04, unmodified. `scripts/update-base-configs.sh`
   refreshes them.
+- `configs/<series>/`: the same for another kernel series, used when the
+  kernel being built is of that series. `configs/6.8/` holds the generic
+  configs of Ubuntu 24.04 (`scripts/update-base-configs.sh noble 6.8`).
+- `configs/check.config`, `configs/check-<arch>.config`: what `check.yml`
+  adds to a defconfig.
 - `configs/mklinux.config`, `configs/mklinux-<arch>.config`: what mklinux
   changes on top. `scripts/make-config.sh` merges them and fails when an
   option does not survive `olddefconfig`.
