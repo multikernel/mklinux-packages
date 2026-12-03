@@ -35,7 +35,20 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            qemu: qemu-system-x86
+            image: arch/x86/boot/bzImage
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            qemu: qemu-system-arm
+            image: arch/arm64/boot/Image
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +56,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo scripts/install-deps.sh
-          sudo apt-get install -y -q --no-install-recommends ccache qemu-system-x86 busybox-static
+          sudo apt-get install -y -q --no-install-recommends ccache ${{ matrix.qemu }} busybox-static
 
       - name: Fetch the kernel source
         run: |
@@ -55,18 +68,20 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ env.CONFIG }}-${{ github.run_id }}
-          restore-keys: ccache-${{ env.CONFIG }}-
+          key: ccache-${{ matrix.arch }}-${{ env.CONFIG }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ env.CONFIG }}-
 
       - name: Configure
         run: |
           if [ "$CONFIG" = small ]; then
             make -C work/linux defconfig >/dev/null
             mv work/linux/.config "$RUNNER_TEMP/base.config"
-            BASE_CONFIG=$RUNNER_TEMP/base.config EXTRA_FRAGMENTS=configs/check.config \
-              scripts/make-config.sh x86_64 work/linux
+            extra=configs/check.config
+            [ -f configs/check-${{ matrix.arch }}.config ] && extra+=" configs/check-${{ matrix.arch }}.config"
+            BASE_CONFIG=$RUNNER_TEMP/base.config EXTRA_FRAGMENTS=$extra \
+              scripts/make-config.sh ${{ matrix.arch }} work/linux
           else
-            scripts/make-config.sh x86_64 work/linux
+            scripts/make-config.sh ${{ matrix.arch }} work/linux
           fi
           grep -c '=[ym]$' work/linux/.config
 
@@ -96,12 +111,12 @@ jobs:
 
       - name: Boot test
         if: ${{ inputs.boot != false && inputs.targets == '' }}
-        run: scripts/boot-test.sh x86_64 work/linux/arch/x86/boot/bzImage
+        run: scripts/boot-test.sh ${{ matrix.arch }} work/linux/${{ matrix.image }}
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs
+          name: logs-${{ matrix.arch }}
           path: |
             work/build.log
             work/errors.log
