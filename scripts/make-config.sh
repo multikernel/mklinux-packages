@@ -8,7 +8,10 @@ arch=$1
 src=$(realpath "$2")
 shift 2
 configs=$(dirname "$(realpath "$0")")/../configs
-base=$(realpath "${BASE_CONFIG:-$configs/$arch.config}")
+series=$(sed -n 's/^VERSION = //p; s/^PATCHLEVEL = //p' "$src/Makefile" | paste -sd.)
+base=$configs/$arch.config
+[ -f "$configs/$series/$arch.config" ] && base=$configs/$series/$arch.config
+base=$(realpath "${BASE_CONFIG:-$base}")
 
 fragments=("$configs/mklinux.config")
 [ -f "$configs/mklinux-$arch.config" ] && fragments+=("$configs/mklinux-$arch.config")

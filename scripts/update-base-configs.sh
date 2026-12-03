@@ -1,10 +1,13 @@
 #!/bin/bash
 # Refresh configs/{x86_64,arm64}.config from the newest generic kernel of an
-# Ubuntu release. Usage: update-base-configs.sh [suite], default resolute.
+# Ubuntu release. Usage: update-base-configs.sh [suite [series]], default
+# resolute. With a series, such as 6.8, the configs go to configs/<series>/
+# and are used for kernels of that series.
 set -euo pipefail
 
 suite=${1:-resolute}
-configs=$(dirname "$(realpath "$0")")/../configs
+configs=$(dirname "$(realpath "$0")")/../configs${2:+/$2}
+mkdir -p "$configs"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
