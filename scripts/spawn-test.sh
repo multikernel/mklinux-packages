@@ -33,13 +33,16 @@ EOF
 chmod +x "$work/spawn/init"
 (cd "$work/spawn" && find . | cpio -o -H newc --quiet) > "$work/spawn.cpio"
 
-# The host's root filesystem: Alpine with kerf.
-cid=$(docker create alpine:3.22 sh -c "
+# The host's root filesystem: Debian with kerf.
+cid=$(docker create python:3.12-slim sh -c "
 	set -e
-	apk add --no-cache python3 py3-pip py3-libfdt py3-click py3-yaml eudev-libs \
-		py3-cryptography py3-zstandard py3-lz4 dtc kmod git build-base linux-headers
-	pip install --break-system-packages 'git+https://github.com/multikernel/kerf@$kerf'
-	apk del git build-base linux-headers
+	apt-get update -q
+	apt-get install -y -q --no-install-recommends git make gcc libc6-dev musl-tools \
+		linux-libc-dev kmod libudev1 busybox-static
+	pip install --no-cache-dir 'git+https://github.com/multikernel/kerf@$kerf'
+	apt-get purge -y -q git gcc libc6-dev musl-tools linux-libc-dev
+	apt-get autoremove -y -q
+	rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man
 ")
 docker start -a "$cid" > "$work/docker.log" 2>&1 || { tail -40 "$work/docker.log" >&2; exit 1; }
 mkdir "$work/root"
@@ -52,6 +55,7 @@ sudo cp "$work/spawn.cpio" "$work/root/boot/spawn.cpio"
 sudo tee "$work/root/init" > /dev/null <<EOF
 #!/bin/sh
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+poweroff() { busybox poweroff -f; }
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs dev /dev
