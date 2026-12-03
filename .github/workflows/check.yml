@@ -22,7 +22,7 @@ on:
         default: true
   push:
     branches: [linux-6.8]
-    paths: [kernel-ref]
+    paths: [kernel-ref, .github/workflows/check.yml, scripts/spawn-test.sh, scripts/boot-test.sh]
 
 permissions:
   contents: read
